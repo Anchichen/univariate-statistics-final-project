@@ -1,0 +1,545 @@
+---
+title: "Analysis of Emotional Response to Music"
+author: "P-Value Percussionists (B267038/ B267382/ B268216)"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+  pdf_document: default
+  word_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE,warning = FALSE)
+options(repos = c(CRAN = "https://cloud.r-project.org"))  # Set CRAN mirror
+```
+
+
+```{r libraries,include = FALSE}
+# Loading Libraries and Data
+library(tidyverse)
+source("https://edin.ac/4eYWn7P")
+get_my_data(group_name = "p_value_percussionists")
+
+# Load additional libraries
+library(dplyr)
+library(stringr)
+library(ggplot2)
+library(patchwork)
+library(broom)  # For tidy results from models
+library(tibble)
+library(pander)
+library(knitr)
+```
+
+
+```{r data-cleaning,include = FALSE}
+# Data Cleaning and Preparation
+orchestra <- orchestra |>
+  filter(age != -99, musician != "i don't know", instrument != "Theramin") |>
+  mutate(
+    instrument = recode(instrument, "French Hron" = "French Horn", "Piccollo" = "Piccolo"),
+    orchestral_groups = case_when(
+      instrument %in% c("Violin", "Viola", "Cello", "Double Bass") ~ "strings",
+      instrument %in% c("Flute", "Oboe", "Clarinet", "Bassoon", "Piccolo") ~ "woodwind",
+      instrument %in% c("French Horn", "Trumpet", "Trombone", "Euphonium", "Tuba") ~ "brass",
+      instrument %in% c("Timpani", "Snare Drum", "Bass Drum", "Cymbals") ~ "percussion",
+      TRUE ~ "Other"
+    ),
+    musician = as.factor(musician),
+    orchestral_groups = as.factor(orchestral_groups),
+    enjoyed = ifelse(enjoyed == "enjoyed", 1, 0)
+  ) |>
+  relocate(orchestral_groups, .after = instrument)
+
+# Describe data
+summary(orchestra)
+```
+
+## Introduction
+This analysis first examined whether musicians and non-musicians preferred different tempos, the correlation between age and tempo, and whether both groups equally choose instruments from the orchestral categories. The primary analysis examined if tempo affects emotional response (ERS) differently across four instrument categories and explored how age, musician status, orchestral group, tempo, and ERS influenced music enjoyment. 
+
+403 participants were recruited for the study. 4 participants recorded ages as -99, 1 responded “I don’t know” to the question about being a musician, and 1 participant chose the “Theremin,” which was not included in one of the four orchestral instrument groups. Those 6 participants were excluded from all analyses. The remaining `r nrow(orchestra)` participants were all over 18 (Mean age = `r round(mean(orchestra$age, na.rm = TRUE), 1)`, SD = `r round(sd(orchestra$age, na.rm = TRUE), 1)`) and was nearly balanced between musicians (`r round(mean(orchestra$musician == "musician") * 100, 0)`%) and non-musicians (`r round(mean(orchestra$musician == "non-musician") * 100, 0)`%). The distribution of chosen pieces among the orchestral groups was roughly equal among brass (`r round(mean(orchestra$orchestral_groups == 'brass') * 100, 0)`%), strings (`r round(mean(orchestra$orchestral_groups == 'strings') * 100, 0)`%), and woodwind (`r round(mean(orchestra$orchestral_groups == 'woodwind') * 100, 0)`%), with only `r round(mean(orchestra$orchestral_groups == 'percussion') * 100, 0)`% choosing percussion. The tempo of pieces ranged from `r min(orchestra$bpm, na.rm = TRUE)` to `r max(orchestra$bpm, na.rm = TRUE)` bpm, with a mean of `r round(mean(orchestra$bpm, na.rm = TRUE), 1)` (SD = `r round(sd(orchestra$bpm, na.rm = TRUE), 1)`). 
+
+## 1. Overview of Initial Observation
+
+In the first section, we conducted three tests to check whether age and musician status influenced the tempo and instrument for the piece participants listened to.
+
+### a. Tempo Comparison between Musicians and Non-Musicians
+
+```{r tempo-comparison, include=FALSE}
+#task 1 histogram
+histogram_plot <- ggplot(orchestra, aes(x = bpm, fill = musician)) +
+  geom_histogram(alpha = 0.7, bins = 20, position = "identity") +
+  facet_wrap(~musician) +
+  labs(
+    title = "Distribution of BPM by Musician Status",
+    x = "BPM",
+    y = "Count"
+  ) +
+  theme_minimal(base_size = 15) +
+  theme(
+    plot.title = element_text(hjust = 0.7, size = 14, face = "bold"),
+    axis.title.x = element_text(face = "bold", size = 12),
+    axis.title.y = element_text(face = "bold", size = 12)
+  )
+    
+    
+# QQ plots to check normality
+par(mfrow = c(1, 2))
+qqnm<-qqnorm(orchestra$bpm[orchestra$musician == "musician"], main = "QQ Plot: Musicians")
+qqlm<-qqline(orchestra$bpm[orchestra$musician == "musician"], col = "blue")
+qqnn<-qqnorm(orchestra$bpm[orchestra$musician == "non-musician"], main = "QQ Plot: Non-Musicians")
+qqln<-qqline(orchestra$bpm[orchestra$musician == "non-musician"], col = "blue")
+
+# Variance test to check homogeneity of variances
+var_test_result <- var.test(bpm ~ musician, data = orchestra)
+print(var_test_result)
+# Perform Two-Sample t-test
+t_test_result <- t.test(
+  bpm ~ musician, 
+  data = orchestra, 
+  var.equal = var_test_result$p.value > 0.05 # Use equal variance if p > 0.05
+)
+print(t_test_result)
+```
+
+A two-sample t-test was used to assess whether there was any difference in the tempo listened to between musicians (`r nrow(subset(orchestra, musician == "musician"))`) and non-musicians (`r nrow(subset(orchestra, musician == "non-musician"))`). Assumptions of normality and homogeneity were confirmed with visual and statistical tests (see Appendix 1 and 2). The test showed no significant difference in tempo between musician and non-musician groups (t(`r round(t_test_result$parameter, 2)`) = `r round(t_test_result$statistic, 2)`, p = `r round(t_test_result$p.value, 2)`, two-tailed), with a mean bpm for musicians of `r round(mean(orchestra$bpm[orchestra$musician == "musician"], na.rm = TRUE), 2)` and non-musicians of `r round(mean(orchestra$bpm[orchestra$musician == "non-musician"], na.rm = TRUE), 2)`. The 95% confidence interval for the difference in means [`r round(t_test_result$conf.int[1], 3)`, `r round(t_test_result$conf.int[2], 3)`] suggested no significant effect. Therefore, we failed to reject the null hypothesis, indicating no significant difference in the tempo of pieces listened to between musicians and non-musicians. **Figure 1**  provides the visualization of the bpm comparison between musicians and non-musicians.
+
+
+
+```{r, fig.width=4, fig.height=3, fig.cap = "Figure 1: Comparison of tempo (bpm) between musicians and non-musicians. Red cross: Mean; blue diamond: Median", fig.align="center"}
+# Violinplot Visualization
+ggplot(orchestra, aes(x = musician, y = bpm, color = musician)) +
+  geom_violin(fill = "white", outlier.colour = "black", outlier.shape = 16, size = 1) +
+  geom_jitter(width = 0.18, size = 0.7, alpha = 0.7) +
+  
+  stat_summary(fun = mean, geom = "point", shape = 4, size = 3, color = "red", aes(group = musician), show.legend = TRUE) +
+  stat_summary(fun = mean, geom = "text", vjust = -1.5, aes(label = round(..y.., 2)), color = "red", size = 3) +
+
+  stat_summary(fun = median, geom = "point", shape = 18, size = 3, color = "blue", aes(group = musician), show.legend = TRUE) +
+  stat_summary(fun = median, geom = "text", vjust = 1.5, aes(label = round(..y.., 2)), color = "blue", size = 3) +
+  
+  stat_summary(fun.data = mean_sdl, fun.args = list(mult = 1), geom = "errorbar", width = 0.2, color = "black", linetype = "dashed") +
+
+  labs(
+    title = "Tempo Comparison on Musician Status",
+    x = "Group",
+    y = "BPM"
+  ) +
+  scale_color_manual(values = c("musician" = "pink", "non-musician" = "skyblue")) +
+  theme_minimal(base_size = 15) +
+  theme(
+    plot.title = element_text(hjust = 0.7, size = 14, face = "bold"),
+    axis.title.x = element_text(face = "bold", size = 12),
+    axis.title.y = element_text(face = "bold", size = 12),
+    axis.text = element_text(size = 10), 
+    legend.position = "none"
+  )
+
+```
+
+
+### b. Association between Age and Tempo
+
+```{r age-tempo-association, results = 'hide'}
+# Linear model for tempo predicted by age
+model <- lm(bpm ~ age, data = orchestra)
+summary(model)
+```
+
+A linear regression model investigated the association between age and tempo (bpm) (\(\alpha\) = 0.05). This model assessed how age (independent) predicted bpm (dependent), and to test the significance of this relationship. The analysis showed no statistically significant relationship between age and bpm (t(`r round(summary(model)$df[2], 2)`) = `r round(summary(model)$coefficients[2, 3], 2)`, p = `r round(summary(model)$coefficients[2, 4], 3)`), with a subtle coefficient (`r round(summary(model)$coefficients[2, 1], 4)`). This indicated that tempo was not influenced by listeners' age. The low R-squared (`r round(summary(model)$r.squared, 4)`) suggested minimal variance explained by age. Thus, we failed to reject the null hypothesis, showing no significant association between age and tempo. **Figure 2** illustrates the weak relationship with a nearly flat line.
+
+```{r message = FALSE, fig.width=4, fig.height=2.5, fig.cap = "Figure 2: Linear association between age and bpm", fig.align="center"}
+# Visualization
+ggplot(orchestra, aes(x = age, y = bpm)) +
+  geom_point(alpha = 0.5, size = 1) +  
+  geom_smooth(method = "lm", col = "blue", se = TRUE) +  
+  labs(
+    title = "Association between Age and Tempo",
+    x = "Age",
+    y = "BPM"
+  ) +
+  theme_minimal(base_size = 15) +
+  theme(
+    plot.title = element_text(hjust = 0.6, size = 14, face = "bold"),
+    axis.title.x = element_text(face = "bold", size = 12),
+    axis.title.y = element_text(face = "bold", size = 12),
+    axis.text = element_text(size = 12)
+  )
+```
+
+
+### c. Instrument Preferences between Musician and Non-musician
+
+```{r instrument-choice, include = FALSE}
+# Contingency Table
+contingency_table <- table(orchestra$musician, orchestra$orchestral_groups)
+print(contingency_table)
+
+# Chi-Square Test
+chi_square_result <- chisq.test(contingency_table)
+print(chi_square_result)
+```
+
+We conducted a Chi-Square Test of Independence (\(\alpha\) = 0.05) to assess differences in orchestral group preferences between musicians and non-musicians. This test examined the association between two categorical variables: musician status (musician vs. non-musician) and the preferred orchestral group (strings, woodwind, brass, percussion). The results showed a significantly different distribution of preferred instruments between musicians and non-musicians (\(\chi^2\)(`r round(chi_square_result$parameter, 2)`) = `r round(chi_square_result$statistic, 2)`, p = `r round(chi_square_result$p.value, 3)`)), suggesting a significant association between musician status and instrument choice. Therefore, we rejected the null hypothesis that the choice of instrument category was independent from the musician status. **Figure 3** shows the distribution of orchestral groups preferences by musician status.
+
+
+```{r fig.width=6, fig.height=3, fig.cap = "Figure 3: Distribution of orchestral groups chosen by musicians and non-musicians", fig.align="center"}
+# Visualization
+contingency_data <- as.data.frame(contingency_table)
+names(contingency_data) <- c("musician", "orchestral_groups", "count")
+
+# Line Chart
+ggplot(contingency_data, aes(x = orchestral_groups, y = count, color = musician, group = musician)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2.5) +
+  labs(
+    title = "Instrument Choice by Musician Status", 
+    x = "Orchestral Groups",
+    y = "Count",
+    color = "Musician Status"
+  ) +
+  scale_color_manual(values = c("musician" = "pink", "non-musician" = "skyblue")) +
+  theme_minimal(base_size = 15) +
+  theme(
+    plot.title = element_text(hjust = 0.2, size = 14, face = "bold"),
+    axis.title.x = element_text(face = "bold", size = 12),
+    axis.title.y = element_text(face = "bold", size = 12)
+)
+```
+    
+### Conclusion
+
+According to the analysis, there were no significant differences in the tempo of pieces played to musicians and non-musicians, suggesting that tempo did not vary based on participants’ musical background. Similarly, the results showed no significant association between age and tempo, demonstrating that the tempo of the pieces was consistent across ages. However, the distribution of instrument choices between musician statuses highlighted a significant imbalance, showing that the choice for orchestral categories was dependent on musician status. The analysis indicated that while tempo was not associated with participants’ age or musical background, being a musician or not influenced people’s preferences in instrument types.
+
+## 2. Impact of Tempo and Instrument on Emotional Response
+
+```{r emotional-response-analysis,include = FALSE}
+# Linear model for emotional response and Model comparison
+emo_model1 <- lm(ERS ~ age + musician + bpm + orchestral_groups, data = orchestra)
+emo_model2 <- lm(ERS ~ age + musician + bpm * orchestral_groups, data = orchestra)
+summary(emo_model2)
+anova(emo_model1, emo_model2)
+```
+
+This section investigated how tempo influenced emotional response (ERS) and if this relationship differed across instrumental groups. Two multiple regression models were compared. Model 1 used tempo and orchestral groups as predictors, while Model 2 added their interaction, both with covariates of age and musician status. ANOVA showed Model 2 as a better fit (F(`r round(anova(emo_model1, emo_model2)$Df[2], 1)`) = `r round(anova(emo_model1, emo_model2)$F[2], 2)`, p < 0.01), reducing Residual Sum of Squares (RSS) from (`r round(anova(emo_model1, emo_model2)$RSS[1], 1)`) to (`r round(anova(emo_model1, emo_model2)$RSS[2], 1)`). Model 2 explained `r paste0(round(summary(emo_model2)$r.squared * 100, 2), "%")` of ERS variance, highlighting the significance of tempo and orchestral group interactions in influencing ERS.
+
+### Tempo Effect on Emotional Response
+
+Accounting for the interaction of tempo and orchestral groups, with all assumptions met (see Appendix 3), Model 2 showed a significant association between tempo and ERS (t(`r round(summary(emo_model2)$df[2], 0)`) = `r round(summary(emo_model2)$coefficients["bpm", "t value"], 2)`, p = `r round(summary(emo_model2)$coefficients["bpm", "Pr(>|t|)"], 3)`). This suggested that tempo significantly influenced listeners’ ERS. Each additional bpm decreased ERS by `r round(summary(emo_model2)$coefficients["bpm", "Estimate"], 3)` units in ERS for the reference group (brass).
+
+### Interaction Effects
+
+The ANOVA model comparison showed that the relationship between tempo and ERS varied by instrument category. A low p-value (p = `r signif(anova(emo_model1, emo_model2)$Pr[2], 3)`) indicated significant differences across groups. Specifically, strings showed a significant interaction (p = `r signif(summary(emo_model2)$coefficients["bpm:orchestral_groupsstrings", "Pr(>|t|)"], 3)`), suggesting that tempo influences ERS differently in string music compared to other instruments. The positive estimate (`r round(summary(emo_model2)$coefficients["bpm:orchestral_groupsstrings", "Estimate"], 3)`) indicated that higher tempo in string music increased ERS compared to brass. On the other hand, percussion (p = `r round(summary(emo_model2)$coefficients["bpm:orchestral_groupspercussion", "Pr(>|t|)"], 2)`) and woodwind (p = `r round(summary(emo_model2)$coefficients["bpm:orchestral_groupswoodwind", "Pr(>|t|)"], 2)`) did not show significant differences from brass. **Figure 4** visualizes this interactive effect. 
+
+
+### Comparison between Instrumental Groups
+
+Percussion showed significantly lower ERS than brass at bpm zero, with no significant bpm interaction, indicating similar bpm effects. Woodwind also showed no significant differences from brass in baseline ERS or bpm effects. As for strings, its baseline ERS was not significantly different from brass. However, it showed a significant positive interaction with bpm, where higher tempos led to increased ERS compared to brass. 
+<br> 
+<br> 
+
+```{r fig.cap = "Figure 4: The visualization of the interactive effect of bpm and orchestral groups on emotional response", fig.align="center"}
+
+plotdat <- expand_grid(
+  bpm = 20:205,
+  orchestral_groups = c("brass", "percussion", "strings", "woodwind"),
+  age = mean(orchestra$age), 
+  musician = c("musician")                        
+)
+
+broom::augment(emo_model2, newdata = plotdat, interval="confidence") |>
+  ggplot(aes(x = bpm, y = .fitted, col = orchestral_groups, fill = orchestral_groups)) + 
+  geom_point(data = orchestra, aes(y = ERS), alpha = .4, size = 2) +
+  geom_line() +
+  labs(title = "Interaction between BPM and Orchestral Group on ERS (musician)",
+       x = "BPM",
+       y = "Emotional Response (ERS)") +
+  geom_ribbon(aes(ymin = .lower, ymax = .upper), alpha = .3)+
+  theme_minimal(base_size = 15) +
+  theme(
+    plot.title = element_text(hjust = 0.2, size = 14, face = "bold"),
+    axis.title.x = element_text(face = "bold", size = 12),
+    axis.title.y = element_text(face = "bold", size = 12)
+  )
+```
+
+### Consideration of Contrasts in Model Analysis
+
+To ensure unbiased interpretation of orchestral effects on ERS, both treatment and sum contrasts are examined. Both methods yielded identical model fit metrics (residual standard error, R-squared values, and F-statistic), showing no change in explanatory power. The result of sum contrast, aligned with that of treatment contrast, affirmed that only "strings" with coefficient `r round(summary(emo_model2)$coefficients["bpm:orchestral_groupsstrings", "Estimate"], 3)` exhibited a significantly stronger positive response to bpm among all orchestral groups (t = `r round(summary(emo_model2)$coefficients["bpm:orchestral_groupsstrings", "t value"], 2)`, p = `r signif(summary(emo_model2)$coefficients["bpm:orchestral_groupsstrings", "Pr(>|t|)"], 3)`). The consistency across methods confirmed robustness in the results.
+
+### Conclusion
+
+The modelling and ANOVA analysis showed that the tempo (bpm) of a musical piece can certainly influence the ERS. Holding other variables consistent, a unit of increase in tempo was associated with eliciting `r signif(summary(emo_model2)$coefficients["bpm", "Estimate"], 2)` less ERS. However, this relationship differed between the instrumental groups. The tempo effect of string music was significantly different from the other categories of instrument. It is clearly demonstrated in **Figure 4** that strings showed a different direction from others. While brass, percussion, and woodwind presented nearly no (but subtly negative) effects, the tempo in strings presented a significantly positive effect on ERS. Both bpm and orchestral groups significantly influenced ERS to music, but their effects varied. While increased tempo generally decreased ERS, it increased ERS in string instruments due to its significant interaction effect with the instrumental category.
+
+## 3. Influential Factors to Enjoyment
+
+```{r enjoyment-analysis, include = FALSE}
+orchestra_filtered <- subset(orchestra, orchestral_groups != "percussion")
+
+#task 3 scale
+# Scale age, bpm, and ERS in the dataset
+orchestra_filtered <- orchestra_filtered |>
+  mutate(
+    age_scaled = scale(age)[, 1],
+    bpm_scaled = scale(bpm)[, 1],
+    ERS_scaled = scale(ERS)[, 1]
+  )
+
+# Fit the logistic regression model with scaled variables
+enjoy_model1 <- glm(
+  enjoyed ~ age_scaled + musician + orchestral_groups + bpm_scaled + ERS_scaled,
+  data = orchestra_filtered,
+  family = binomial
+)
+
+# Display summary of the model
+summary(enjoy_model1)
+
+# Check the contribution of each variable
+drop1_results <- drop1(enjoy_model1, test = "Chisq")
+print(drop1_results)
+```
+
+This section aimed to examine what factors explain the enjoyment of the solo piece, excluding percussion due to low enjoyment. To ensure comparability across predictors, the continuous variables—age, bpm, and emotional response score (ERS)—were standardized using z-scores (mean = 0, standard deviation = 1). This scaling allows the logistic regression model to interpret coefficients in terms of standard deviations, making it easier to compare the relative influence of predictors. Categorical variables, such as musician status and orchestral groups, were left unscaled. A logistic regression model with “enjoyed” as the binary outcome and an analysis of variance were used to examine the predictors, including age, musician status, orchestral groups, bpm, and ERS. In the following analysis, each factor’s contribution to predicting enjoyment is presented in order of their significance.
+
+```{r visualization, include = FALSE}
+car::Confint(enjoy_model1)
+
+# Visualization of Effects
+library(effects)
+```
+
+```{r table, include = FALSE}
+# Calculate odds ratios and confidence intervals
+odds_ratio_table <- broom::tidy(enjoy_model1, conf.int = TRUE, exponentiate = TRUE) %>%
+  rename(
+    Term = term,            # Rename columns for clarity
+    Odds_Ratio = estimate,  # Odds ratios (exp(coefficient))
+    CI_Lower = conf.low,    # Lower confidence interval
+    CI_Upper = conf.high,   # Upper confidence interval
+    P_Value = p.value       # P-value
+  ) %>%
+  select(Term, Odds_Ratio, CI_Lower, CI_Upper, P_Value) %>%  # Select key columns
+  mutate_if(is.numeric, signif, 3)  # Round numeric values to 3 decimal places
+
+# Print the odds ratio table
+odds_ratio_table
+```
+### Emotional Response Score (ERS)
+
+ERS was the most significant factor for predicting enjoyment (p = `r signif(summary(enjoy_model1)$coefficients["ERS_scaled", "Pr(>|z|)"], 4)`), with a strong positive estimate of `r round(summary(enjoy_model1)$coefficients["ERS_scaled", "Estimate"], 2)` (Appendix 4 shows a full regression coefficients table). The odds ratio of `r round(odds_ratio_table$Odds_Ratio[7], 2)`(see Appendix 5) indicated that for every 1 standard deviation increase in ERS, the odds of enjoyment increase by about `r (round(odds_ratio_table$Odds_Ratio[7], 2)-1)*100`% (`r round(odds_ratio_table$Odds_Ratio[7], 2)` - 1 = `r round(odds_ratio_table$Odds_Ratio[7], 2)-1`). This indicated that higher ERS significantly enhanced the likelihood of enjoyment. According to a chi-squared test, removing ERS increased deviance significantly from `r round(drop1_results$Deviance[1], 2)` (null deviance) to `r round(drop1_results$Deviance[6], 2)` (see Appendix 6). This suggested that its absence decreases model fit, highlighting the importance of ERS for explaining enjoyment. **Figure 5.1** visualizes the model-predicted probabilities of enjoyment based on ERS.
+
+### Musician Status
+
+Musician status was the second most influential factor `r signif(summary(enjoy_model1)$coefficients["musiciannon-musician", "Pr(>|z|)"], 3)`, with musicians more likely to report enjoyment (non-musician estimate = `r round(summary(enjoy_model1)$coefficients["musiciannon-musician", "Estimate"], 2)`). The odds ratio of `r round(odds_ratio_table$Odds_Ratio[3], 2)` meant that non-musicians were about `r (1-round(odds_ratio_table$Odds_Ratio[3], 2))*100`% (1 - `r round(odds_ratio_table$Odds_Ratio[3], 2)` = `r 1- round(odds_ratio_table$Odds_Ratio[3], 2)`) less likely to report enjoyment compared to musicians. This showed how musical background boosted the listener’s enjoyment. The chi-squared test also displayed musician status as an influential factor to the model, with an LRT (Likelihood Ratio Test) of `r round(drop1_results$LRT[3], 2)` (deviance = `r round(drop1_results$Deviance[3], 2)`, Pr(>Chi) = `r signif(drop1_results$"Pr(>Chi)"[3], 3)`). **Figure 5.2** shows predicted enjoyment probabilities across musician statuses.
+
+### Orchestral Groups
+
+A chi-squared test indicated that orchestral groups also contributed to enjoyment (deviance = `r round(drop1_results$Deviance[4], 2)`, LRT = `r round(drop1_results$LRT[4], 2)`, Pr(>Chi) = `r signif(drop1_results$"Pr(>Chi)"[4], 3)`). Brass showed the highest likelihood of enjoyment, with odds ratio of `r round(odds_ratio_table$Odds_Ratio[1], 2)` (the baseline against which other groups' odds of enjoyment were measured). While groups of strings (`r round(odds_ratio_table$Odds_Ratio[4], 2)`) and woodwind (`r round(odds_ratio_table$Odds_Ratio[5], 2)`) were less likely to enjoy the music compared to those listening to brass. This suggested that instrumental categories could predict enjoyment, and brass music was most likely to report enjoyment. **Figure 5.3** visualizes predicted enjoyment across these groups. 
+
+### Age
+
+Age negatively impacted enjoyment (β = `r signif(summary(enjoy_model1)$coefficients["age_scaled", "Estimate"], 2)`, p = `r signif(summary(enjoy_model1)$coefficients["age_scaled", "Pr(>|z|)"], 3)`). The odds ratio of `r round(odds_ratio_table$Odds_Ratio[2], 2)` indicated that for every 1 standard deviation increase in age, the odds of enjoyment decrease by about `r (1-round(odds_ratio_table$Odds_Ratio[2], 2))*100`% (1 - `r round(odds_ratio_table$Odds_Ratio[2], 2)` = `r 1- round(odds_ratio_table$Odds_Ratio[2], 2)`). **Figure 5.4** visualizes the enjoyment decline with increasing age. Excluding age predictor resulted in a deviance of `r round(drop1_results$Deviance[2], 2)` and LRT of `r round(drop1_results$LRT[2], 2)` (Pr(>Chi) = `r signif(drop1_results$"Pr(>Chi)"[2], 2)`), indicating its significance. However, it showed a smaller impact, compared to ERS, musician status, and orchestral group. 
+
+### Tempo (bpm)
+
+In contrast, tempo was not a significant predictor of enjoyment (p = `r signif(summary(enjoy_model1)$coefficients["bpm_scaled", "Pr(>|z|)"], 2)`), showing minimal impact in the model (odds ratio = `r round(odds_ratio_table$Odds_Ratio[6], 2)`, deviance = `r round(drop1_results$Deviance[5], 2)`, LRT = `r round(drop1_results$LRT[5], 2)`, (Pr(>Chi) = `r signif(drop1_results$"Pr(>Chi)"[5], 2)`). This suggested that tempo alone did not substantially affect enjoyment, unlike the other four factors. 
+<br><br>
+
+
+```{r Effect of factors, fig.width=10, fig.height=8, fig.cap ="Figure 5: Predicted probabilities of enjoyment based on the four factors: ERS, musician status, orchestral groups, and age", fig.align="center"}
+p5 <- effect(term = "ERS_scaled", mod = enjoy_model1, xlevels = 20) |>
+  as.data.frame() |>
+  ggplot(aes(x = ERS_scaled, y = fit, ymin = lower, ymax = upper)) +
+  geom_line(color = "pink", size = 1.2) +
+  geom_ribbon(fill = "lightpink", alpha = 0.3, color = "pink") +
+  labs(
+    title = "5.1 Effect of ERS on Enjoyment",
+    x = "ERS",
+    y = "Probability of Enjoyment", 
+    cap = "Predicted probabilities of enjoyment based on ERS"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 12),
+    axis.title.x = element_text(face = "bold", color = "black", size = 10),
+    axis.title.y = element_text(face = "bold", color = "black", size = 10),
+    axis.text = element_text(color = "black"),
+    panel.grid.minor = element_blank()
+  )
+
+
+p6 <- effect(term = "musician", mod = enjoy_model1) |>
+  as.data.frame() |>
+  ggplot(aes(x = musician, y = fit, color = musician)) +
+  geom_point(size = 4) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2) +
+  scale_color_manual(values = c("pink", "skyblue")) +
+  labs(
+    title = "5.2 Effect of Musician Status on Enjoyment",
+    x = "Musician Status",
+    y = "Probability of Enjoyment", 
+    cap = "Predicted probabilities of enjoyment based on musician status"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.1, face = "bold", size = 12),
+    axis.title.x = element_text(face = "bold", color = "black", size = 10),
+    axis.title.y = element_text(face = "bold", color = "black", size = 10),
+    axis.text = element_text(color = "black"),
+    axis.text.x = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+effects_df <- effect(term = "orchestral_groups", mod = enjoy_model1) |>
+  as.data.frame()
+  
+p7 <- ggplot(effects_df, aes(x = orchestral_groups, y = fit, color = orchestral_groups)) +
+  geom_point(size = 4) +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2) +
+  geom_text(aes(label = round(fit, 3)), nudge_y = 0.05) +  
+  labs(
+    title = "5.3 Effect of Orchestral Groups on Enjoyment",
+    x = "Orchestral Groups",
+    y = "Probability of Enjoyment", 
+    cap = "Predicted probabilities of enjoyment based on orchestral groups"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.1, face = "bold", size = 12),
+    axis.title.x = element_text(face = "bold", color = "black", size = 10),
+    axis.title.y = element_text(face = "bold", color = "black", size = 10),
+    axis.text = element_text(color = "black"),
+    axis.text.x = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+
+p8 <- effect(term = "age_scaled", mod = enjoy_model1, xlevels = 20) |>
+  as.data.frame() |>
+  ggplot(aes(x = age_scaled, y = fit, ymin = lower, ymax = upper)) +
+  geom_line(color = "skyblue", size = 1.2) +
+  geom_ribbon(fill = "lightblue", alpha = 0.4, color = "lightblue") +
+  labs(
+    title = "5.4 Effect of Age on Enjoyment",
+    x = "Age",
+    y = "Probability of Enjoyment", 
+    cap = "Predicted probabilities of enjoyment based on age"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold", size = 12),
+    axis.title.x = element_text(face = "bold", color = "black", size = 10),
+    axis.title.y = element_text(face = "bold", color = "black", size = 10),
+    axis.text = element_text(color = "black"),
+    panel.grid.minor = element_blank()
+  )
+
+print(p5+p6+p7+p8)
+```
+
+
+### Conclusion
+In our analysis, four out of five factors significantly predicted enjoyment of the solo piece. ERS had the strongest positive impact, enhancing enjoyment likelihood. Musicians reported higher enjoyment than non-musicians, and among orchestral groups, brass music was most likely to lead to enjoyment. In contrast, older individuals reported less enjoyment, while tempo showed no effect on enjoyment.
+<br><br><br><br><br><br><br><br><br><br>
+
+## Appendix
+<br>
+Appendix 1: The histograms of tempo grouped by musician status were normally distributed.
+<br><br>
+```{r appendix-histogram, echo=FALSE, fig.align="center", fig.width=8, fig.height=4}
+
+histogram_plot
+```
+<br><br>
+
+Appendix 2: QQ Plots for BPM by Musician Status
+```{r ,fig.align="center", fig.width=6, fig.height=4}
+# Set up the plotting area to have 1 row and 2 columns
+par(mfrow = c(1, 2))
+qqnm<-qqnorm(orchestra$bpm[orchestra$musician == "musician"], main = "QQ Plot: Musicians")
+qqlm<-qqline(orchestra$bpm[orchestra$musician == "musician"], col = "blue")
+qqnn<-qqnorm(orchestra$bpm[orchestra$musician == "non-musician"], main = "QQ Plot: Non-Musicians")
+qqln<-qqline(orchestra$bpm[orchestra$musician == "non-musician"], col = "blue")
+```
+<br><br><br><br><br><br><br>
+
+Appendix 3: Assumption checking plots for full Model 2
+```{r ,fig.align="center", fig.width=7, fig.height=6}
+par(mfrow = c(2, 2))  # Set layout for 2x2 grid of plots
+plot(emo_model2 )
+```
+<br><br>
+
+```{r, fig.align="center"}
+# Extract coefficients, standard errors, confidence intervals, and p-values
+coefficients_table <- broom::tidy(enjoy_model1, conf.int = TRUE) |>
+  dplyr::rename(
+    Term = term,            # Rename columns for clarity
+    Estimate = estimate,    # Coefficient estimate
+    Std_Error = std.error,  # Standard error
+    P_Value = p.value       # P-value
+  ) |>
+  dplyr::mutate(
+    CI = paste0("[", signif(conf.low, 3), ", ", signif(conf.high, 3), "]")  # Combine CI into one column
+  ) |>
+  dplyr::select(Term, Estimate, Std_Error, CI, P_Value) |>  # Select key columns
+  dplyr::mutate(across(where(is.numeric), signif, 3))  # Round numeric values to 3 significant digits
+
+# Display the table with left-aligned first column
+knitr::kable(
+  coefficients_table,
+  caption = "Appendix 4: Table of full model regression coefficients",
+  align = "l"
+)
+```
+<br><br><br><br>
+
+```{r, fig.align="center"}
+# Calculate odds ratios and confidence intervals
+odds_ratio_table <- broom::tidy(enjoy_model1, conf.int = TRUE, exponentiate = TRUE) |>
+  dplyr::rename(
+    Term = term,            # Rename columns for clarity
+    Odds_Ratio = estimate,  # Odds ratios (exp(coefficient))
+    P_Value = p.value       # P-value
+  ) |>
+  dplyr::mutate(
+    CI = paste0("[", signif(conf.low, 3), ", ", signif(conf.high, 3), "]")  # Combine CI into one column
+  ) |>
+  dplyr::select(Term, Odds_Ratio, CI, P_Value) |>  # Select key columns
+  dplyr::mutate(across(where(is.numeric), signif, 3))  # Round numeric values to 3 significant digits
+
+# Display the table with left-aligned first column
+pander::pander(
+  odds_ratio_table,
+  caption = "Appendix 5: Odds ratios for enjoyment modelled using logistic regression", 
+  justify = ('left')
+)
+``` 
+
+<br><br>
+
+```{r, fig.align="center"}
+# Convert results to a data frame
+drop1_table <- as.data.frame(drop1_results)
+
+# Tidy the table and prepare for display
+drop1_formatted <- drop1_table |>
+  tibble::rownames_to_column("Term") |>
+  dplyr::rename(
+    Df = Df,
+    Deviance = Deviance,
+    Chisq = `LRT`,  # Ensure the correct column is referenced for Chi-squared values
+    P_Value = `Pr(>Chi)`
+  ) |>
+  dplyr::select(Term, Df, Deviance, Chisq, P_Value) |>  # Select key columns
+  dplyr::mutate(across(where(is.numeric), signif, 3))  # Round numeric values to 3 significant digits
+
+# Display the table with left-aligned first column
+pander::pander(
+  drop1_formatted,
+  caption = "Appendix 6: Analysis of variance in enjoyment",
+  justify = ('left')
+)
+```
